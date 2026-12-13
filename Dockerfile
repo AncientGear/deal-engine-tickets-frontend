@@ -2,6 +2,7 @@
 FROM nginxinc/nginx-unprivileged:1.28-alpine
 
 # Keep the server unprivileged and support React client-side routes.
+# /etc/nginx/conf.d in nginx-unprivileged is owned by uid 101 (build verified).
 USER 101:101
 RUN printf '%s\n' \
     'server {' \

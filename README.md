@@ -74,48 +74,81 @@ UI after rollback. Staging and production rollback are not enabled yet.
 
 ## Local lab delivery (docker-desktop amd64)
 
-The Docker Desktop laboratory publishes and promotes the frontend without AWS.
-Its self-hosted runner carries the labels `self-hosted`, `linux` and
-`local-delivery` and runs on the same machine as Docker Desktop and Floci.
-Floci ECR at `http://localhost:4566` is the registry of record; its immutable
+The Docker Desktop laboratory delivers and promotes the frontend without AWS and
+without any self-hosted runner: the lab build, smoke test, Floci push and node
+side-load run as the versioned script `scripts/local-lab/deliver.sh` on this
+machine, and GitHub only runs the promotion workflow, hosted by GitHub. Floci
+ECR at `http://localhost:4566` is the registry of record; its immutable
 repository is `deal-engine/frontend` at registry host
 `000000000000.dkr.ecr.us-east-2.localhost:4566`.
 
-`Publish frontend to local Floci ECR` (`local-delivery.yml`, manual dispatch on
-the default branch) defaults to `ecr-endpoint http://localhost:4566`,
-`registry 000000000000.dkr.ecr.us-east-2.localhost:4566`, `repository
-deal-engine/frontend`, `platform linux/amd64` and `kube-context
-docker-desktop`. It builds natively with buildx, smoke tests the container as a
-non-root user, pushes the image, side-loads it into every node of the
-`docker-desktop` context and verifies its presence in each node.
+Run the delivery from this repository while Docker Desktop (Kubernetes enabled)
+and Floci are up:
 
-The published tag is `<run_id>-<run_attempt>`, not a digest: side-loading an
-image into the kind nodes rewrites its manifest digest, so a digest cannot
-identify the image the cluster runs. The charts pin `imagePullPolicy: Never`,
-so a node that misses the side-load fails with `ErrImageNeverPull` instead of
-pulling from Floci. The digest of the pushed tag is still reported in the job
-summary and kept as an artifact for the record.
+    scripts/local-lab/deliver.sh            # tag <UTC yyyymmddHHMMSS>-1
+    scripts/local-lab/deliver.sh --attempt 2
 
-`Propose local GitOps promotion` (`promote-local.yml`) accepts that tag,
-validated against `^[0-9]+-[0-9]+$`, and edits only `image.tag` in
+It refuses to start unless `docker`, `kubectl`, `aws` and `npm` are on PATH,
+`AWS_PROFILE` is unset, the kube context is exactly `docker-desktop`, the
+repository is `IMMUTABLE`, and the tag it computed does not exist yet. It uses
+the Floci emulator credentials (`test`/`test`), never real AWS credentials. It
+then runs `npm ci` and `npm run build`, builds the existing `Dockerfile` with
+`--platform linux/amd64`, smoke tests the container (GET `/` and
+`/client/route`, non-root uid), pushes that exact tested image, and side-loads
+it into every node of `docker-desktop`, verifying the image in each node. Only
+the `docker-desktop` context is accepted: `kind-*` and `k3d-*` contexts are
+rejected, and node access is checked before the push, so a delivery that cannot
+reach a node never leaves an image in the registry. A cleanup trap removes the
+container, the Docker credentials and the temporary directory even when a step
+fails.
+
+The published tag is `<UTC yyyymmddHHMMSS>-<n>`, matched by
+`^[1-9][0-9]*-[1-9][0-9]*$`, not a digest: side-loading an image into the kind
+nodes rewrites its manifest digest, so a digest cannot identify the image the
+cluster runs. The charts pin `imagePullPolicy: Never`, so a node that misses the
+side-load fails with `ErrImageNeverPull` instead of pulling from Floci. The
+script refuses to overwrite an existing tag, so delivery is append-only.
+
+Promotion stays on GitHub. `Propose local GitOps promotion`
+(`promote-local.yml`, GitHub-hosted `ubuntu-24.04`) accepts that tag, validated
+against `^[1-9][0-9]*-[1-9][0-9]*$`, and edits only `image.tag` in
 `environments/local/<env>/frontend-values.yaml`. It keeps the repository
 assertion, the "only that file changed" assertion and the GitHub App token
 flow. Promote the same tag `dev` → `staging` → `prod`; never rebuild or retag
-for a later environment.
+for a later environment. Dispatch it with the tag the script printed:
 
-These workflows need repository variable `GITOPS_APP_ID` and repository secret
-`GITOPS_APP_PRIVATE_KEY`; the registry, endpoint and repository are manual
-workflow inputs, not secrets. The AWS workflows (`ci.yml`, `publish-s3.yml`,
-`frontend-rollback.yml`) are unchanged and keep digest/release-ID rollback.
+    gh workflow run promote-local.yml \
+      --repo AncientGear/deal-engine-tickets-frontend --ref dev \
+      -f environment=dev -f image-tag=<tag>
+
+`GITOPS_APP_PRIVATE_KEY` must be an **environment** secret of the
+`gitops-promotion` environment, not a repository secret, and that environment
+must allow deployments only from `dev`. A repository secret is readable by any
+workflow dispatched from any branch, including a branch that edits
+`promote-local.yml`; an environment secret with a deployment branch policy is
+released only for an allowed ref, so a feature branch cannot mint the App
+token. The job's `if: github.ref == ...default_branch` guard is defense in
+depth only, because the branch that edits the workflow also edits the guard.
+`GITOPS_APP_ID` stays a repository variable.
+
+The former self-hosted local workflow (`local-delivery.yml`) was removed: a
+self-hosted runner on a public repository is reachable from branch-dispatched
+workflows, and the lab is single-developer by nature. The AWS workflows
+(`ci.yml`, `publish-s3.yml`, `frontend-rollback.yml`) are unchanged and keep
+digest/release-ID rollback.
 
 ## Local promotion checks
 
 Run from this repository:
 
     bash -n scripts/promote-release.sh
+    bash -n scripts/local-lab/deliver.sh
     python3 scripts/tests/test_promote_release.py -v
     python3 scripts/tests/test_local_container.py
 
-The Python tests use a simulated AWS CLI and do not access AWS. The container
-tests also assert the local lab contract (tag promotion, side-load into every
-node, and that the AWS workflows never reference the local lab) offline.
+The Python tests use a simulated AWS CLI and do not access AWS, Docker,
+Kubernetes or the network. The container tests also drive
+`scripts/local-lab/deliver.sh` against stub `npm`, `docker`, `kubectl` and `aws`
+binaries, and assert that no workflow requests a self-hosted runner and that the
+AWS workflows stay byte-identical to `dev` (pinned SHA-256, never referencing
+Floci, `docker-desktop` or `ctr --namespace`).
