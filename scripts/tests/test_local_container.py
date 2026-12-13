@@ -217,6 +217,14 @@ class LocalLabTests(unittest.TestCase):
             'test "$(git -C gitops diff --name-only)" = "$expected_file"',
             PROMOTE)
 
+    def test_promotion_only_runs_from_the_default_branch(self):
+        # Dispatched workflows run from the selected branch with repo secrets;
+        # only the reviewed default-branch file may mint the GitOps App token.
+        job = PROMOTE.split("  propose:\n", 1)[1]
+        self.assertIn("if: github.ref == format('refs/heads/{0}', "
+                      "github.event.repository.default_branch)",
+                      job.split("steps:", 1)[0])
+
     def test_promotion_edits_only_the_frontend_image_tag(self):
         values = (
             "image:\n"
