@@ -411,8 +411,9 @@ class PromotionTests(unittest.TestCase):
         # files; only the reviewed default-branch file may mint the App token.
         job = PROMOTE.split("  propose:\n", 1)[1]
         header = job.split("steps:", 1)[0]
-        self.assertIn("if: github.ref == format('refs/heads/{0}', "
-                      "github.event.repository.default_branch)", header)
+        # Same single branch as the environment policy (dev), not a second
+        # source of truth such as the repository default branch.
+        self.assertIn("if: github.ref == 'refs/heads/dev'\n", header)
         # The real boundary: the App key is an environment secret whose
         # deployment branch policy admits only the default branch.
         self.assertIn("environment: gitops-promotion\n", header)
