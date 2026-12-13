@@ -221,9 +221,12 @@ class LocalLabTests(unittest.TestCase):
         # Dispatched workflows run from the selected branch with repo secrets;
         # only the reviewed default-branch file may mint the GitOps App token.
         job = PROMOTE.split("  propose:\n", 1)[1]
+        header = job.split("steps:", 1)[0]
         self.assertIn("if: github.ref == format('refs/heads/{0}', "
-                      "github.event.repository.default_branch)",
-                      job.split("steps:", 1)[0])
+                      "github.event.repository.default_branch)", header)
+        # The real boundary: the App key is an environment secret whose
+        # deployment branch policy admits only the default branch.
+        self.assertIn("environment: gitops-promotion\n", header)
 
     def test_promotion_edits_only_the_frontend_image_tag(self):
         values = (
