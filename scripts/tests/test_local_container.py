@@ -78,7 +78,14 @@ if verb == "exec":
                 parts = line.split()
                 if parts[:2] == ["docker", "build"] and "--tag" in parts:
                     built.append(parts[parts.index("--tag") + 1])
-        print("\\n".join(built[-1:]))
+        try:
+            print("\\n".join(built[-1:]), flush=True)
+            # Real ctr keeps writing after the match; a reader that stops
+            # early makes it die of SIGPIPE.
+            for index in range(int(os.environ.get("STUB_LS_PADDING", "0"))):
+                print(f"docker.io/library/filler:{index}", flush=True)
+        except BrokenPipeError:
+            sys.exit(141)
         sys.exit(0)
     if "id" in args and "-u" in args:
         print("101")
@@ -323,6 +330,13 @@ class DeliverScriptTests(unittest.TestCase):
                 self.assertIn(
                     f"docker exec {node} ctr --namespace k8s.io images ls -q",
                     calls)
+        self.assertIn("4 node", result.stdout)
+
+    def test_verification_survives_a_long_image_listing(self):
+        # grep -q exits on the first match; under pipefail the writer's
+        # SIGPIPE must not turn a found image into a failed delivery.
+        result, _ = self.deliver(STUB_LS_PADDING="20000")
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("4 node", result.stdout)
 
     def test_node_access_is_checked_before_the_push(self):
