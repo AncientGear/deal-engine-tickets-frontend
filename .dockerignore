@@ -1,0 +1,5 @@
+# Only the tested Vite output enters the runtime image build context.
+**
+!Dockerfile
+!dist/
+!dist/**
